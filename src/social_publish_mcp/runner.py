@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import re
 import time
 import uuid
@@ -25,6 +26,8 @@ from .page import Page, PageError
 JOB_TIMEOUT = 30 * 60.0  # whole flow incl. upload of a big file
 CHECK_TIMEOUT = 90.0
 SCREENSHOT_TIMEOUT = 15.0
+HISTORY_MAX_BYTES = 512 * 1024  # rotate history.jsonl past this size...
+HISTORY_KEEP = 2000  # ...keeping at most this many recent entries
 
 # platform text limits (characters)
 LIMITS = {
@@ -84,9 +87,13 @@ def job_from_dict(d: dict[str, Any]) -> PostJob:
     caption = d.get("caption") or ""
     if d.get("caption_file"):
         caption = Path(d["caption_file"]).expanduser().read_text(encoding="utf-8").strip()
-    tags = d.get("tags") or []
+    tags = d.get("tags")
+    if tags is None:
+        tags = []
     if isinstance(tags, str):
         tags = [t.strip() for t in tags.split(",") if t.strip()]
+    if not isinstance(tags, list) or any(not isinstance(t, str) for t in tags):
+        raise ValueError("tags must be a list of strings or a comma-separated string")
     return PostJob(
         platform=platform,  # type: ignore[arg-type]
         video=Path(str(d["video"])).expanduser(),
@@ -139,15 +146,61 @@ def validate(job: PostJob, *, now: datetime | None = None) -> list[str]:
 
 
 def validate_all(jobs: list[PostJob]) -> None:
-    problems = [x for j in jobs for x in validate(j)]
+    problems = [x for j in jobs for x in validate(j)] + duplicate_problems(jobs)
+    if problems:
+        raise ValidationError(problems)
+
+
+def duplicate_problems(jobs: list[PostJob]) -> list[str]:
+    problems: list[str] = []
     seen: set[tuple[str, str, str]] = set()
     for j in jobs:
-        key = (j.platform, str(j.video.resolve()), j.schedule_at.isoformat() if j.schedule_at else "now")
+        key = (j.platform, str(j.video.resolve()), j.schedule_at.astimezone(timezone.utc).isoformat() if j.schedule_at else "now")
         if key in seen:
             problems.append(f"{j.platform} {j.video.name}: the same video is in the batch twice for the same time")
         seen.add(key)
-    if problems:
-        raise ValidationError(problems)
+    return problems
+
+
+def validate_report(jobs: list[PostJob]) -> list[dict[str, Any]]:
+    """One entry per job: the problems validate() finds plus what the drivers plan to do with the input
+    (derived YouTube title, rounded TikTok time, ...). Powers the `validate` tool/command: check a whole
+    batch without opening Chrome."""
+    out: list[dict[str, Any]] = []
+    for i, j in enumerate(jobs):
+        entry: dict[str, Any] = {
+            "index": i,
+            "platform": j.platform,
+            "video": str(j.video),
+            "problems": validate(j),
+            "plan": _plan(j),
+        }
+        out.append(entry)
+    return out
+
+
+def _plan(job: PostJob) -> dict[str, Any]:
+    plan: dict[str, Any] = {"action": "schedule" if job.schedule_at else "publish now"}
+    if job.schedule_at:
+        plan["schedule_at"] = job.schedule_at.isoformat()
+    try:
+        if job.platform == "youtube":
+            from .drivers import youtube
+            plan["title"] = youtube.make_title(job.title, job.caption)
+            plan["description_chars"] = len(youtube.make_description(job.caption))
+            if job.tags:
+                plan["tags"] = youtube.plan_tags([], job.tags)
+        elif job.platform == "tiktok" and job.schedule_at:
+            from .drivers import tiktok
+            target = tiktok.round_up_5(job.schedule_at)
+            if target != job.schedule_at:
+                plan["schedule_at"] = target.isoformat()
+                plan["note"] = "rounded up to a 5-minute step (estimate in supplied timezone)"
+        elif job.platform == "facebook":
+            plan["page"] = str(job.options.get("page_name") or "") or None
+    except Exception as e:  # a plan is best effort; the problems list carries the hard failures
+        plan["plan_error"] = f"{type(e).__name__}: {e}"
+    return {k: v for k, v in plan.items() if v not in (None, "")}
 
 
 def new_job_id(platform: str) -> str:
@@ -252,7 +305,7 @@ class Runner:
         except OSError:
             return []
         out = []
-        for line in lines[-max(0, limit):] if limit else []:
+        for line in lines[-max(0, limit):] if limit > 0 else []:
             try:
                 out.append(json.loads(line))
             except ValueError:
@@ -290,3 +343,23 @@ class Runner:
         self.home.mkdir(parents=True, exist_ok=True)
         with self.history_file.open("a", encoding="utf-8") as f:
             f.write(json.dumps(row, ensure_ascii=False) + "\n")
+        self._rotate_history()
+
+    def _rotate_history(self) -> None:
+        """Keep history.jsonl bounded: past HISTORY_MAX_BYTES, rewrite it with the newest HISTORY_KEEP entries."""
+        try:
+            if self.history_file.stat().st_size <= HISTORY_MAX_BYTES:
+                return
+            lines = self.history_file.read_bytes().splitlines(keepends=True)[-HISTORY_KEEP:]
+            kept: list[bytes] = []
+            size = 0
+            for line in reversed(lines):
+                if kept and size + len(line) > HISTORY_MAX_BYTES:
+                    break
+                kept.append(line)
+                size += len(line)
+            tmp = self.history_file.with_name(self.history_file.name + ".tmp")
+            tmp.write_bytes(b"".join(reversed(kept)))
+            os.replace(tmp, self.history_file)
+        except OSError:
+            pass  # history is a log; never fail a post over its housekeeping

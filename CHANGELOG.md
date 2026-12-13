@@ -3,6 +3,26 @@
 All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [0.3.0] - 2026-12-13
+
+Continued in [Atidel111/social-publish-mcp](https://github.com/Atidel111/social-publish-mcp).
+
+### Added
+- `validate` MCP tool and `social-publish-mcp validate <file>` command: check a whole batch without opening
+  Chrome - files, text limits, schedule windows, option values, batch duplicates - plus the plan per job
+  (derived YouTube title, description length, TikTok's 5-minute rounding).
+- CSV batch files for `batch`/`validate`: one row per post, `tags` separated by `|`, `options` as a JSON object,
+  quoted fields with commas or line breaks supported.
+- `status` now warns when the extension and server versions differ (with reload instructions).
+
+### Fixed
+- The Chrome extension's manifest version had drifted from the package version (0.1.0 vs 0.2.0); both now track
+  `__version__`, guarded by a test.
+- Facebook dry runs now record a screenshot like the YouTube and TikTok dry runs.
+- `history.jsonl` is rotated past 512 KB (up to 2,000 recent entries kept) so long-lived installs stay fast.
+- The CDP key map used by `Page.type_keys` now covers punctuation (`: . , / ; - _ = +`) instead of falling back to
+  an invalid key code.
+
 ## [0.2.0] - 2026-10-31
 
 ### Added

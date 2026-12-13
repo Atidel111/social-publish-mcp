@@ -1,10 +1,10 @@
 #!/bin/sh
 # Social Publish MCP - one-line installer for macOS and Linux.
-#   curl -LsSf https://raw.githubusercontent.com/h4775346/social-publish-mcp/main/install.sh | sh
+#   curl -LsSf https://raw.githubusercontent.com/Atidel111/social-publish-mcp/main/install.sh | sh
 # Installs uv (if missing) and social-publish-mcp, then runs `social-publish-mcp setup`, which copies the Chrome
 # extension, installs the agent skill and registers the MCP server in every AI client found on this computer.
 set -eu
-REPO="git+https://github.com/h4775346/social-publish-mcp"
+REPO="git+https://github.com/Atidel111/social-publish-mcp"
 
 echo "==> Social Publish MCP installer"
 

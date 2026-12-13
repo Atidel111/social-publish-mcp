@@ -401,7 +401,8 @@ async def publish(page: Page, job: PostJob, *, dry_run: bool = False) -> PostRes
 
     if dry_run:
         return PostResult("facebook", True, "dry_run", scheduled_for=scheduled_for,
-                          message=f"filled; stopped before {final_label}" + (f" (page {account})" if account else ""))
+                          message=f"filled; stopped before {final_label}" + (f" (page {account})" if account else ""),
+                          screenshot=await _shot(page, "dry_run"))
 
     async with _Step(page, "submit"):
         # live: in a background tab the trusted click on "Schedule" did nothing (page unchanged for 180 s)

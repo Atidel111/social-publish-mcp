@@ -21,9 +21,9 @@ dependencies = [
 dev = ["pytest>=8", "pytest-asyncio>=0.23", "ruff>=0.6"]
 
 [project.urls]
-Homepage = "https://github.com/h4775346/social-publish-mcp"
-Issues = "https://github.com/h4775346/social-publish-mcp/issues"
-Changelog = "https://github.com/h4775346/social-publish-mcp/blob/main/CHANGELOG.md"
+Homepage = "https://github.com/Atidel111/social-publish-mcp"
+Issues = "https://github.com/Atidel111/social-publish-mcp/issues"
+Changelog = "https://github.com/Atidel111/social-publish-mcp/blob/main/CHANGELOG.md"
 
 [project.scripts]
 social-publish-mcp = "social_publish_mcp.server:main"

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import csv
 import json
 import sys
 from collections.abc import Awaitable
@@ -23,7 +24,7 @@ from mcp.types import ToolAnnotations
 from . import __version__
 from .bridge import NO_EXTENSION, Bridge, BridgeError, log
 from .models import PLATFORMS
-from .runner import JOB_TIMEOUT, Runner, ValidationError, job_from_dict, validate_all
+from .runner import JOB_TIMEOUT, Runner, ValidationError, duplicate_problems, job_from_dict, validate_all, validate_report
 
 T = TypeVar("T")
 EXTENSION_WAIT = 15.0  # tools: how long to wait for the extension to (re)connect before failing
@@ -55,6 +56,8 @@ class Service:
             return await self._status()
         if op == "history":
             return self.runner.history(int(args.get("limit", 20)))
+        if op == "validate":  # never touches Chrome: bad input should fail fast, and dry checks need no browser
+            return _validate_jobs(args.get("jobs") or [])
         if op not in ("publish_batch", "check_accounts"):
             raise ValueError(f"unknown operation {op!r}")
         if op == "publish_batch":  # validate before waiting for Chrome: bad input should fail fast
@@ -67,7 +70,8 @@ class Service:
         if op == "check_accounts":
             return await self.runner.check_accounts(args.get("platforms") or PLATFORMS)
         results = await self.runner.run_batch(
-            jobs, max_parallel=int(args.get("max_parallel", 3)), dry_run=bool(args.get("dry_run")),
+            jobs, max_parallel=int(args.get("max_parallel", 3)),
+            dry_run=bool(args.get("dry_run")),
             keep_tab=bool(args.get("keep_tab")))
         return [r.to_dict() for r in results]
 
@@ -86,6 +90,10 @@ class Service:
         if b.ext is None:
             st["hint"] = NO_EXTENSION
         else:
+            ext_version = str((b.ext_info or {}).get("version") or "")
+            if ext_version and ext_version != __version__:
+                st["version_mismatch"] = (f"the extension is v{ext_version} but the server is v{__version__}: "
+                                          "update and reload the extension (chrome://extensions > Reload)")
             try:
                 st["tabs"] = await b.list_tabs()
             except BridgeError as e:
@@ -95,7 +103,14 @@ class Service:
 
 def normalize_job(d: dict[str, Any], base: Path | None = None) -> dict[str, Any]:
     """Make paths absolute and inline caption_file, so the job means the same thing in the hub process."""
+    if not isinstance(d, dict):
+        raise ValueError("job must be an object")
     d = dict(d)
+    options = d.get("options")
+    if options is not None and not isinstance(options, dict):
+        raise ValueError("options must be an object")
+    if d.get("caption_file") and d.get("caption"):
+        raise ValueError("use caption or caption_file, not both")
     base = base or Path.cwd()
     if d.get("video"):
         v = Path(str(d["video"])).expanduser()
@@ -103,8 +118,6 @@ def normalize_job(d: dict[str, Any], base: Path | None = None) -> dict[str, Any]
     if d.get("caption_file"):
         c = Path(str(d.pop("caption_file"))).expanduser()
         d["caption"] = (c if c.is_absolute() else base / c).read_text(encoding="utf-8").strip()
-    if d.get("schedule_at") is not None and not isinstance(d["schedule_at"], str):
-        d["schedule_at"] = d["schedule_at"].isoformat()
     return d
 
 
@@ -155,12 +168,29 @@ def _svc() -> Service:
     return service
 
 
+def _validate_jobs(raw: list[dict[str, Any]]) -> dict[str, Any]:
+    if not raw:
+        return {"ok": False, "problems": ["no jobs"], "jobs": []}
+    parsed, report = [], []
+    for index, value in enumerate(raw):
+        try:
+            job = job_from_dict(normalize_job(value))
+            entry = validate_report([job])[0]
+            parsed.append(job)
+        except (ValueError, OSError) as e:
+            entry = {"problems": [str(e)], "plan": {}}
+        report.append({**entry, "index": index})
+    problems = duplicate_problems(parsed)
+    return {"ok": not problems and not any(entry["problems"] for entry in report), "problems": problems, "jobs": report}
+
+
 async def _publish(jobs: list[dict[str, Any]], max_parallel: int, dry_run: bool, keep_tab: bool,
                    ctx: Context | None) -> dict[str, Any]:
     try:
         jobs = [normalize_job(j) for j in jobs]
         results = await _with_heartbeat(ctx, _svc().call(
-            "publish_batch", {"jobs": jobs, "max_parallel": max_parallel, "dry_run": dry_run, "keep_tab": keep_tab}))
+            "publish_batch", {"jobs": jobs, "max_parallel": max_parallel, "dry_run": dry_run,
+                              "keep_tab": keep_tab}))
     except ValidationError as e:
         return {"ok": False, "error": "invalid job(s); nothing was posted", "problems": e.problems}
     except (ValueError, OSError) as e:
@@ -205,6 +235,19 @@ async def publish_batch(jobs: list[dict[str, Any]], max_parallel: int = 3, dry_r
     Returns {ok, results:[...]} in the input order.
     """
     return await _publish(jobs, max_parallel, dry_run, keep_tab, ctx)
+
+
+@mcp.tool(annotations=_hints(read_only=True, destructive=False, idempotent=True, open_world=False))
+async def validate(jobs: list[dict[str, Any]]) -> dict[str, Any]:
+    """Check a list of jobs WITHOUT opening Chrome or touching any account: file existence, text limits,
+    scheduling windows, option values, duplicates in the batch - plus what the drivers would do with the input
+    (derived YouTube title, TikTok's 5-minute rounding, ...).
+
+    Use it before publish/publish_batch, especially for a batch built from scratch: everything it reports is
+    fixable before any tab opens. Same job fields as publish_batch.
+    Returns {ok, problems: [...batch-level problems...], jobs: [{index, platform, video, problems, plan}]}.
+    """
+    return _validate_jobs(jobs)
 
 
 @mcp.tool(annotations=_hints(read_only=True, destructive=False, idempotent=True, open_world=True))
@@ -266,11 +309,14 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--dry-run", action="store_true")
     p.add_argument("--keep-tab", action="store_true")
 
-    b = sub.add_parser("batch", help="run the jobs in a JSON file (a list, or {\"jobs\": [...]})")
+    b = sub.add_parser("batch", help="run the jobs in a JSON or CSV file (a list, or {\"jobs\": [...]})")
     b.add_argument("file")
     b.add_argument("--max-parallel", type=int, default=3)
     b.add_argument("--dry-run", action="store_true")
     b.add_argument("--keep-tab", action="store_true")
+
+    v = sub.add_parser("validate", help="check a JSON or CSV jobs file without opening Chrome")
+    v.add_argument("file")
 
     st = sub.add_parser("setup", help="install the extension folder and the skill, and register the server in your AI clients")
     st.add_argument("--client", action="append", metavar="NAME",
@@ -286,8 +332,60 @@ def _parser() -> argparse.ArgumentParser:
     return ap
 
 
+CSV_COLUMNS = ("platform", "video", "caption", "caption_file", "title", "tags", "schedule_at", "options")
+
+
+def load_jobs_csv(path: Path) -> list[dict[str, Any]]:
+    """Jobs from a CSV file: one row per post, header required.
+
+    Columns: platform, video (required); caption or caption_file, title, schedule_at, options (JSON object);
+    tags is a list separated by | (commas are the CSV delimiter). Empty cells are simply omitted.
+    """
+    try:
+        with path.open(newline="", encoding="utf-8-sig") as f:
+            reader = csv.DictReader(f, strict=True)
+            header = reader.fieldnames or []
+            rows = list(reader)
+    except csv.Error as e:
+        raise ValueError(f"{path}: invalid CSV: {e}") from e
+    if not header:
+        raise ValueError(f"{path}: empty CSV (need a header row)")
+    if len(set(header)) != len(header):
+        raise ValueError(f"{path}: duplicate CSV column")
+    unknown = set(header) - set(CSV_COLUMNS)
+    if unknown:
+        raise ValueError(f"{path}: unknown column(s) {', '.join(sorted(unknown))}; use {', '.join(CSV_COLUMNS)}")
+    if not {"platform", "video"} <= set(header):
+        raise ValueError(f"{path}: CSV needs platform and video columns")
+    jobs = []
+    for n, row in enumerate(rows, start=2):  # row 1 is the header
+        job: dict[str, Any] = {}
+        for key, val in row.items():
+            if key is None:
+                raise ValueError(f"{path} row {n}: more values than columns (a comma in the caption? quote the field)")
+            val = (val or "") if key == "caption" else (val or "").strip()
+            if not val:
+                continue
+            if key == "tags":
+                job[key] = [t.strip() for t in val.split("|") if t.strip()]
+            elif key == "options":
+                try:
+                    opts = json.loads(val)
+                except ValueError:
+                    raise ValueError(f"{path} row {n}: options must be a JSON object, got {val[:60]!r}") from None
+                if not isinstance(opts, dict):
+                    raise ValueError(f"{path} row {n}: options must be a JSON object, got {val[:60]!r}")
+                job[key] = opts
+            else:
+                job[key] = val
+        jobs.append(job)
+    return jobs
+
+
 def load_jobs_file(path: Path) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    """Jobs from a JSON file; relative video/caption_file paths are relative to the file's folder."""
+    """Jobs from a JSON or CSV file; relative video/caption_file paths are relative to the file's folder."""
+    if path.suffix.lower() == ".csv":
+        return [normalize_job(d, path.parent.resolve()) for d in load_jobs_csv(path)], {}
     data = json.loads(path.read_text(encoding="utf-8"))
     settings: dict[str, Any] = {}
     if isinstance(data, dict):
@@ -351,6 +449,14 @@ def main(argv: list[str] | None = None) -> None:
         for stream in (sys.stdout, sys.stderr):
             if hasattr(stream, "reconfigure"):
                 stream.reconfigure(encoding="utf-8", errors="replace")
+        if a.cmd == "validate":
+            try:
+                jobs, _ = load_jobs_file(Path(a.file))
+                report = _validate_jobs(jobs)
+            except (ValueError, OSError) as e:
+                report = {"ok": False, "problems": [str(e)], "jobs": []}
+            print(json.dumps(report, indent=2, ensure_ascii=False))
+            sys.exit(0 if report["ok"] else 2)
         sys.exit(asyncio.run(_cli(a)))
     log(f"{__version__} starting (MCP on stdio)")
     mcp.run()

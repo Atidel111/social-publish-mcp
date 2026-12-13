@@ -13,7 +13,7 @@ Check whether `uv` exists (`uv --version`). If not, install it:
 Then install the server (adds the `social-publish-mcp` command to `~/.local/bin`):
 
 ```bash
-uv tool install --force git+https://github.com/h4775346/social-publish-mcp
+uv tool install --force git+https://github.com/Atidel111/social-publish-mcp
 ```
 
 If `social-publish-mcp` is not found afterwards, use the full path `~/.local/bin/social-publish-mcp`

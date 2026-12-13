@@ -17,6 +17,7 @@ that posts. Every post is public and permanent, so the rules below are not optio
 | `check_accounts(platforms=[...])` | opens each platform's upload page, reports `{logged_in, account, detail}`, closes the tabs. |
 | `publish(platform, video, caption, title="", tags=[], schedule_at=None, options={}, dry_run=False, keep_tab=False)` | one video to one platform. |
 | `publish_batch(jobs, max_parallel=3, dry_run=False, keep_tab=False)` | many posts: one video to several platforms, or a week of scheduled posts. Validates every job first; if one is invalid nothing runs. |
+| `validate(jobs)` | checks a batch without opening Chrome and returns the plan per job. Run it on a batch you built from scratch before showing the user the plan. |
 | `history(limit=20)` | the last results (also failures, with screenshot paths). |
 
 `platform` is `youtube`, `facebook` or `tiktok`. `video` is an absolute path on this computer.
@@ -42,7 +43,6 @@ written. `title` is YouTube only (required there, ≤100 chars). Options:
    tab, then run for real.
 5. Run `status()` before a batch and `check_accounts` when the account matters (several channels/pages).
 6. Human pace: jobs of the same platform run one after another automatically; do not loop `publish` to spam.
-   Respect the user's own cadence rules (e.g. one long video a day).
 7. On failure read `message` and open the `screenshot` (a PNG path) before retrying. Do not retry a post blindly:
    check `history` and the platform's content list first, the post may already be up.
 

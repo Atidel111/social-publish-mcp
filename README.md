@@ -5,7 +5,7 @@
 **Let any AI agent upload, schedule and publish your videos on YouTube, Facebook and TikTok —
 through the Chrome you are already logged into. No API keys. No developer apps. No app review.**
 
-[![CI](https://github.com/h4775346/social-publish-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/h4775346/social-publish-mcp/actions/workflows/ci.yml)
+[![CI](https://github.com/Atidel111/social-publish-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/Atidel111/social-publish-mcp/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-000.svg)](LICENSE)
 ![Python](https://img.shields.io/badge/python-3.10%E2%80%933.13-000)
 ![MCP](https://img.shields.io/badge/MCP-stdio-000)
@@ -15,6 +15,10 @@ through the Chrome you are already logged into. No API keys. No developer apps. 
 </div>
 
 ---
+
+> This repository continues [h4775346/social-publish-mcp](https://github.com/h4775346/social-publish-mcp)
+> (MIT licensed) with additional features and fixes - see the [changelog](CHANGELOG.md#030---2026-12-13)
+> for what changed. Many thanks to the original authors.
 
 **Social Publish MCP** is a [Model Context Protocol](https://modelcontextprotocol.io) server plus a small companion
 Chrome extension. Ask Claude, Cursor, Codex, Gemini CLI, VS Code Copilot or any other MCP agent:
@@ -31,18 +35,18 @@ the video link.
 or any agent that can run commands:
 
 ```text
-Install Social Publish MCP for me by following https://github.com/h4775346/social-publish-mcp/blob/main/docs/AGENT_INSTALL.md
+Install Social Publish MCP for me by following https://github.com/Atidel111/social-publish-mcp/blob/main/docs/AGENT_INSTALL.md
 ```
 
 **Option B: one command.**
 
 ```powershell
 # Windows (PowerShell)
-irm https://raw.githubusercontent.com/h4775346/social-publish-mcp/main/install.ps1 | iex
+irm https://raw.githubusercontent.com/Atidel111/social-publish-mcp/main/install.ps1 | iex
 ```
 ```bash
 # macOS / Linux
-curl -LsSf https://raw.githubusercontent.com/h4775346/social-publish-mcp/main/install.sh | sh
+curl -LsSf https://raw.githubusercontent.com/Atidel111/social-publish-mcp/main/install.sh | sh
 ```
 
 Either way, everything is set up for you:
@@ -95,7 +99,8 @@ and the folder:
 | **Three platforms** | YouTube Studio (Shorts and regular videos), Facebook Page reels (Meta Business Suite), TikTok Studio |
 | **Publish or schedule** | Publish now, or schedule in the platform's own scheduler at an exact time with a time zone |
 | **Cross-post in one call** | One video to all three platforms in parallel, each with its own caption |
-| **Batches** | A week of posts from one JSON file; everything is validated before anything is touched |
+| **Batches** | A week of posts from one JSON **or CSV** file; everything is validated before anything is touched |
+| **Validate without a browser** | The `validate` tool/command checks a whole batch (and shows the plan) without opening Chrome |
 | **Full quality, any size** | Files are attached by path over the Chrome DevTools Protocol: no file dialog, no upload size cap |
 | **Real typing** | Captions are typed as trusted input: Arabic/RTL, emoji, hashtags and line breaks come out exactly right |
 | **Dry runs** | Fill in everything and stop before the final button, to check a new template safely |
@@ -167,7 +172,7 @@ powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | ie
 Then install Social Publish MCP as a command-line tool, straight from GitHub:
 
 ```bash
-uv tool install git+https://github.com/h4775346/social-publish-mcp
+uv tool install git+https://github.com/Atidel111/social-publish-mcp
 social-publish-mcp --version
 ```
 
@@ -176,16 +181,16 @@ social-publish-mcp --version
 
 ```bash
 # run without installing (always the latest commit)
-uvx --from git+https://github.com/h4775346/social-publish-mcp social-publish-mcp --version
+uvx --from git+https://github.com/Atidel111/social-publish-mcp social-publish-mcp --version
 
 # from a local clone (needed anyway for the extension folder)
-git clone https://github.com/h4775346/social-publish-mcp.git
+git clone https://github.com/Atidel111/social-publish-mcp.git
 cd social-publish-mcp
 uv tool install .
 
 # with pipx or pip
-pipx install git+https://github.com/h4775346/social-publish-mcp
-pip install git+https://github.com/h4775346/social-publish-mcp
+pipx install git+https://github.com/Atidel111/social-publish-mcp
+pip install git+https://github.com/Atidel111/social-publish-mcp
 
 # upgrade later
 uv tool upgrade social-publish-mcp
@@ -259,7 +264,7 @@ Gemini CLI and Codex. The snippets below are for doing it by hand, or for other 
 
 Every client below starts the same stdio server. If you installed with `uv tool install`, the command is simply
 `social-publish-mcp`. If you prefer not to install, replace it with
-`uvx --from git+https://github.com/h4775346/social-publish-mcp social-publish-mcp`.
+`uvx --from git+https://github.com/Atidel111/social-publish-mcp social-publish-mcp`.
 
 > **Windows:** if your client cannot find the command, use the full path printed by
 > `where social-publish-mcp` (usually `C:\Users\<you>\.local\bin\social-publish-mcp.exe`).
@@ -452,6 +457,7 @@ before posting, and uses dry runs for new templates.
 | `check_accounts(platforms=["youtube","facebook","tiktok"])` | Opens each upload page, returns `{platform: {logged_in, account, detail}}`. |
 | `publish(platform, video, caption, title="", tags=[], schedule_at=None, options={}, dry_run=False, keep_tab=False)` | One video to one platform. |
 | `publish_batch(jobs, max_parallel=3, dry_run=False, keep_tab=False)` | Several jobs (same fields as `publish`, plus `caption_file`). All are validated first. |
+| `validate(jobs)` | Check jobs **without opening Chrome**: files, limits, schedule windows, duplicates - plus the plan per job (derived YouTube title, TikTok's 5-minute rounding, ...). |
 | `history(limit=20)` | Last results, newest last (also failures with their screenshot path). |
 
 Parameters:
@@ -520,8 +526,11 @@ social-publish-mcp post --platform youtube \
   --option channel_id=UC0123456789abcdefABCD_- \
   --dry-run
 
-# a batch
+# a batch (JSON or CSV)
 social-publish-mcp batch examples/jobs.example.json [--max-parallel 3] [--dry-run] [--keep-tab]
+
+# check a batch without opening Chrome (files, limits, schedule windows, the plan per job)
+social-publish-mcp validate examples/jobs.example.json
 ```
 
 Exit codes: `0` all ok · `1` at least one post failed · `2` invalid input or no extension connected.
@@ -558,7 +567,23 @@ Exit codes: `0` all ok · `1` at least one post failed · `2` invalid input or n
 }
 ```
 
-Relative `video` and `caption_file` paths are resolved against the batch file's folder.
+Relative `video` and `caption_file` paths are resolved against the batch file's folder. The examples are
+templates: replace the media paths and sample dates before validating or running them. `validate` is an
+offline check, not a guarantee that the platform will accept the upload or schedule.
+
+The same batch can be a **CSV file** (one row per post, header required) - handy when the week's plan already
+lives in a spreadsheet:
+
+```csv
+platform,video,caption,title,tags,schedule_at,options
+youtube,videos/short_01.mp4,"Wait for the last second 🌅 #nile",Sunset over the Nile,nile|sunset|shorts,2026-11-03T17:00+02:00,"{""playlists"": [""Shorts""]}"
+tiktok,videos/short_01.mp4,"Wait for the last second 🌅 #nile #fyp",,,2026-11-03T19:00+02:00,
+facebook,videos/short_01.mp4,"Wait for the last second 🌅 #nile",,,2026-11-03T21:00+02:00,"{""asset_id"": ""123456789012345""}"
+```
+
+Columns: `platform`, `video` (required), `caption` or `caption_file`, `title`, `tags` (separated by `|`),
+`schedule_at`, `options` (a JSON object). Quote any field that contains a comma. Empty cells are omitted.
+A batch-level `max_parallel` is JSON-only; use the CLI flags with CSV.
 
 **Concurrency:** jobs run in parallel up to `max_parallel`, but **one job per platform at a time** (sites dislike
 parallel uploads from one account). One video to three platforms goes out in parallel; seven YouTube posts go out
@@ -588,7 +613,7 @@ page and refuses to click *Schedule* if they do not match.
 | `SOCIAL_PUBLISH_PORT` | `8797` | Bridge port (set the same port in the extension popup) |
 | `SOCIAL_PUBLISH_HOME` | `~/.social-publish-mcp` | State folder |
 | `SOCIAL_PUBLISH_EXTENSION_IDS` | — | Extra extension ids to accept, comma separated |
-| `history.jsonl` | | One JSON line per result |
+| `history.jsonl` | | One JSON line per result (rotated past 512 KB, up to 2,000 recent entries kept) |
 | `artifacts/<job-id>/` | | Screenshots and DOM dumps of a job (`job-id = YYYYMMDD-HHMMSS-<platform>-<6 hex>`) |
 | `extensions.json` | | Pinned extension id |
 | `token.txt` | | Random token for additional local server instances (see below) |
@@ -641,14 +666,16 @@ See [SECURITY.md](SECURITY.md) to report a vulnerability.
 ## Terms of service and fair use
 
 This tool automates **your own accounts** in **your own browser**, at human pace, doing what you would do by hand.
-It is not for spam, fake engagement, mass account operation or anything the platforms' rules forbid. You are
+Stop if a platform asks for verification, shows an account restriction, or rate-limits the session. Resolve it
+through the platform directly before proceeding. Do not use the tool for spam, fake engagement, mass account
+operation or anything the platforms' rules forbid. You are
 responsible for what you post, for having the rights to it, and for complying with each platform's terms
 (including disclosure of AI-generated or altered content). Use at your own risk.
 
 ## Development
 
 ```bash
-git clone https://github.com/h4775346/social-publish-mcp.git
+git clone https://github.com/Atidel111/social-publish-mcp.git
 cd social-publish-mcp
 uv sync --extra dev
 uv run pytest -q        # bridge, runner and all three drivers, with a fake extension and fake pages; no browser needed
